@@ -1,10 +1,9 @@
 # Dependencies
 node_modules/
-__pycache__/
-*.pyc
-venv/
-env/
-.env
+
+# React Native
+.expo/
+.expo-shared/
 
 # Build outputs
 dist/
@@ -12,6 +11,46 @@ build/
 *.exe
 *.app
 *.dmg
+*.apk
+*.aab
+
+# Android
+android/app/build/
+android/build/
+android/.gradle/
+android/local.properties
+android/app/debug.keystore
+android/app/release.keystore
+android/.idea/
+android/*.iml
+android/app/*.iml
+android/captures/
+android/.externalNativeBuild/
+android/.cxx/
+
+# iOS
+ios/Pods/
+ios/build/
+ios/*.xcworkspace
+ios/*.xcuserdata
+ios/.xcode.env.local
+ios/DerivedData/
+*.pbxuser
+!default.pbxuser
+*.mode1v3
+!default.mode1v3
+*.mode2v3
+!default.mode2v3
+*.perspectivev3
+!default.perspectivev3
+xcuserdata/
+*.xccheckout
+*.moved-aside
+DerivedData
+*.hmap
+*.ipa
+*.dSYM.zip
+*.dSYM
 
 # IDE
 .vscode/
@@ -19,6 +58,7 @@ build/
 *.swp
 *.swo
 *~
+*.iml
 
 # OS
 .DS_Store
@@ -30,8 +70,11 @@ desktop.ini
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
+lerna-debug.log*
+.pnpm-debug.log*
 
 # Environment variables
+.env
 .env.local
 .env.development.local
 .env.test.local
@@ -41,4 +84,25 @@ yarn-error.log*
 *.tmp
 *.temp
 .cache/
+.temp/
+.tmp/
 
+# Testing
+coverage/
+.nyc_output/
+*.lcov
+
+# References and analysis materials
+references/
+
+# Metro bundler
+.metro-health-check*
+
+# TypeScript
+*.tsbuildinfo
+
+# Misc
+*.pem
+*.p12
+*.key
+*.cert
