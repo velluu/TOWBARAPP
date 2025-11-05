@@ -96,26 +96,32 @@ const VerticalSlider = ({
   const thumbSize = 28;
   const trackWidth = 8;
   const trackContainerRef = useRef<View>(null);
-  const initialDataRef = useRef<{ touchY: number; containerY: number; thumbPosition: number } | null>(null);
+  const initialDataRef = useRef<{ touchY: number; containerY: number; thumbPosition: number; touchOffset?: number } | null>(null);
   const lastHapticValueRef = useRef<number>(value);
   const lastHapticTimeRef = useRef<number>(0);
+  // Track the actual rendered thumb position to ensure consistency
+  const currentThumbPositionRef = useRef<number>((((value - minimumValue) / (maximumValue - minimumValue)) * 100 / 100) * (sliderHeight - thumbSize));
+  
+  // Update thumb position ref when value changes
+  React.useEffect(() => {
+    const currentPercentage = ((value - minimumValue) / (maximumValue - minimumValue)) * 100;
+    currentThumbPositionRef.current = (currentPercentage / 100) * (sliderHeight - thumbSize);
+  }, [value, minimumValue, maximumValue]);
   
   const percentage = ((value - minimumValue) / (maximumValue - minimumValue)) * 100;
   // Thumb position: bottom (min value) = 0, top (max value) = sliderHeight - thumbSize
   // Higher value = higher position on screen
   const thumbPosition = (percentage / 100) * (sliderHeight - thumbSize);
   
-  // Debounced haptic feedback - ensures uniform spacing (every 5 degrees or 150ms)
+  // Debounced haptic feedback - triggers on every 1 degree change
   const triggerDebouncedHaptic = useCallback((newValue: number) => {
-    const now = Date.now();
     const valueDiff = Math.abs(newValue - lastHapticValueRef.current);
-    const timeDiff = now - lastHapticTimeRef.current;
     
-    // Trigger haptic every 5 degrees or every 150ms, whichever comes first
-    if (valueDiff >= 5 || timeDiff >= 150) {
+    // Trigger haptic whenever value changes by at least 1 degree
+    // This prevents vibrations when holding still (valueDiff will be 0)
+    if (valueDiff >= 1) {
       triggerHaptic();
       lastHapticValueRef.current = newValue;
-      lastHapticTimeRef.current = now;
     }
   }, []);
 
@@ -125,41 +131,34 @@ const VerticalSlider = ({
       onStartShouldSetPanResponder: () => true,
       onMoveShouldSetPanResponder: () => true,
       onPanResponderGrant: (evt) => {
-        // Store initial touch position immediately (don't wait for async measurement)
-        // Use current value prop to get the actual thumb position
-        const currentPercentage = ((value - minimumValue) / (maximumValue - minimumValue)) * 100;
-        const currentThumbPos = (currentPercentage / 100) * (sliderHeight - thumbSize);
+        // Use the tracked thumb position (from ref) instead of calculating from value
+        // This ensures we use the actual rendered position, not a potentially stale value prop
+        const currentThumbPos = currentThumbPositionRef.current;
         
+        // Store initial data immediately (synchronously) to prevent race conditions
         initialDataRef.current = {
           touchY: evt.nativeEvent.pageY,
-          containerY: 0, // Will be measured when needed
+          containerY: 0,
           thumbPosition: currentThumbPos,
+          touchOffset: 0,
         };
-        
-        // Measure container position asynchronously (for potential future use)
-        if (trackContainerRef.current) {
-          trackContainerRef.current.measureInWindow((x, y, width, height) => {
-            if (initialDataRef.current) {
-              initialDataRef.current.containerY = y;
-            }
-          });
-        }
       },
       onPanResponderMove: (evt, gestureState) => {
         if (!initialDataRef.current) {
           return;
         }
         
-        // Only update if there's actual movement (prevents accidental updates on tap)
-        if (Math.abs(gestureState.dy) < 2) {
-          return; // Ignore tiny movements (likely just a tap)
-        }
-        
         // Get current absolute touch position
         const currentTouchY = evt.nativeEvent.pageY;
         
-        // Calculate the change in touch position relative to the container
+        // Calculate the change in touch position
         const touchDelta = currentTouchY - initialDataRef.current.touchY;
+        
+        // Ignore tiny movements at the start to prevent accidental jumps
+        // Only process if movement is significant (more than 1 pixel)
+        if (Math.abs(touchDelta) < 1) {
+          return;
+        }
         
         // Apply the delta directly to the thumb position (1:1 tracking)
         let newThumbPosition = initialDataRef.current.thumbPosition - touchDelta;
@@ -171,6 +170,12 @@ const VerticalSlider = ({
         // Position 0 = min value, position (sliderHeight - thumbSize) = max value
         const positionPercentage = newThumbPosition / (sliderHeight - thumbSize);
         const newValue = Math.round(minimumValue + positionPercentage * (maximumValue - minimumValue));
+        
+        // Update thumb position for next movement calculation
+        initialDataRef.current.thumbPosition = newThumbPosition;
+        initialDataRef.current.touchY = currentTouchY;
+        // Update the tracked thumb position ref
+        currentThumbPositionRef.current = newThumbPosition;
         
         // Trigger debounced haptic feedback
         triggerDebouncedHaptic(newValue);
@@ -196,45 +201,45 @@ const VerticalSlider = ({
       <Text style={[styles.verticalSliderValue, { color: theme.colors.primary }]}>
         {value}°
       </Text>
-      <View 
-        ref={trackContainerRef}
-        style={[styles.verticalSliderTrackContainer, { height: sliderHeight }]}>
         <View 
-          style={[
-            styles.verticalSliderTrack, 
-            { 
-              backgroundColor: theme.colors.surfaceVariant,
-              width: trackWidth,
-              height: sliderHeight,
-            }
-          ]} 
-        />
-        <View 
-          style={[
-            styles.verticalSliderTrackFilled, 
-            { 
-              backgroundColor: theme.colors.primary,
-              width: trackWidth,
-              height: thumbPosition + thumbSize / 2,
-              bottom: 0,
-            }
-          ]} 
-        />
-        <View
-          {...thumbPanResponder.panHandlers}
-          style={[
-            styles.verticalSliderThumb,
-            {
-              backgroundColor: theme.colors.primary,
-              bottom: thumbPosition,
-              width: thumbSize,
-              height: thumbSize,
-              borderRadius: thumbSize / 2,
-              shadowColor: theme.colors.primary,
-            }
-          ]}
-        />
-      </View>
+          ref={trackContainerRef}
+          style={[styles.verticalSliderTrackContainer, { height: sliderHeight }]}>
+          <View 
+            style={[
+              styles.verticalSliderTrack, 
+              { 
+                backgroundColor: theme.colors.surfaceVariant,
+                width: trackWidth,
+                height: sliderHeight,
+              }
+            ]} 
+          />
+          <View 
+            style={[
+              styles.verticalSliderTrackFilled, 
+              { 
+                backgroundColor: theme.colors.primary,
+                width: trackWidth,
+                height: thumbPosition + thumbSize / 2,
+                bottom: 0,
+              }
+            ]} 
+          />
+          <View
+            {...thumbPanResponder.panHandlers}
+            style={[
+              styles.verticalSliderThumb,
+              {
+                backgroundColor: theme.colors.primary,
+                bottom: thumbPosition,
+                width: thumbSize,
+                height: thumbSize,
+                borderRadius: thumbSize / 2,
+                shadowColor: theme.colors.primary,
+              }
+            ]}
+          />
+        </View>
     </View>
   );
 };
