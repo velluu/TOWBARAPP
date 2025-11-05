@@ -83,7 +83,8 @@ const VerticalSlider = ({
   minimumValue = 0, 
   maximumValue = 180,
   theme,
-  label
+  label,
+  isDark = false
 }: { 
   value: number; 
   onValueChange: (value: number) => void; 
@@ -91,6 +92,7 @@ const VerticalSlider = ({
   maximumValue?: number;
   theme: any;
   label: string;
+  isDark?: boolean;
 }) => {
   const sliderHeight = 300;
   const thumbSize = 28;
@@ -101,6 +103,65 @@ const VerticalSlider = ({
   const lastHapticTimeRef = useRef<number>(0);
   // Track the actual rendered thumb position to ensure consistency
   const currentThumbPositionRef = useRef<number>((((value - minimumValue) / (maximumValue - minimumValue)) * 100 / 100) * (sliderHeight - thumbSize));
+  
+  // Multiple gradient animations for flowing pulses
+  const gradientAnim1 = useRef(new Animated.Value(0)).current;
+  const gradientAnim2 = useRef(new Animated.Value(0)).current;
+  const gradientAnim3 = useRef(new Animated.Value(0)).current;
+  const isDraggingRef = useRef(false);
+  const [isDragging, setIsDragging] = useState(false);
+  const [dragDirection, setDragDirection] = useState<'up' | 'down' | null>(null);
+  const dragDirectionRef = useRef<'up' | 'down' | null>(null);
+  const lastValueRef = useRef(value);
+  const animationRefs = useRef<Animated.CompositeAnimation[]>([]);
+  
+  // Animate multiple gradient pulses flowing in drag direction
+  React.useEffect(() => {
+    if (isDragging && dragDirection) {
+      // Stop any existing animations
+      animationRefs.current.forEach(anim => anim?.stop());
+      animationRefs.current = [];
+      
+      const duration = 800;
+      
+      // Create 3 pulses with staggered timing
+      const pulses = [
+        { anim: gradientAnim1, delay: 0 },
+        { anim: gradientAnim2, delay: 266 },
+        { anim: gradientAnim3, delay: 533 },
+      ];
+      
+      pulses.forEach(({ anim, delay }) => {
+        const animation = Animated.loop(
+          Animated.sequence([
+            Animated.delay(delay),
+            Animated.timing(anim, {
+              toValue: 1,
+              duration: duration,
+              useNativeDriver: true,
+            }),
+            Animated.timing(anim, {
+              toValue: 0,
+              duration: 0,
+              useNativeDriver: true,
+            }),
+          ])
+        );
+        animationRefs.current.push(animation);
+        animation.start();
+      });
+    } else {
+      // Stop all animations when not dragging
+      animationRefs.current.forEach(anim => anim?.stop());
+      animationRefs.current = [];
+      Animated.parallel([
+        Animated.timing(gradientAnim1, { toValue: 0, duration: 200, useNativeDriver: true }),
+        Animated.timing(gradientAnim2, { toValue: 0, duration: 200, useNativeDriver: true }),
+        Animated.timing(gradientAnim3, { toValue: 0, duration: 200, useNativeDriver: true }),
+      ]).start();
+    }
+  }, [isDragging, dragDirection, gradientAnim1, gradientAnim2, gradientAnim3]);
+  
   
   // Update thumb position ref when value changes
   React.useEffect(() => {
@@ -134,6 +195,15 @@ const VerticalSlider = ({
         // Use the tracked thumb position (from ref) instead of calculating from value
         // This ensures we use the actual rendered position, not a potentially stale value prop
         const currentThumbPos = currentThumbPositionRef.current;
+        
+        // Initialize drag direction
+        dragDirectionRef.current = null;
+        setDragDirection(null);
+        lastValueRef.current = value;
+        
+        // Start dragging animation
+        isDraggingRef.current = true;
+        setIsDragging(true);
         
         // Store initial data immediately (synchronously) to prevent race conditions
         initialDataRef.current = {
@@ -171,6 +241,14 @@ const VerticalSlider = ({
         const positionPercentage = newThumbPosition / (sliderHeight - thumbSize);
         const newValue = Math.round(minimumValue + positionPercentage * (maximumValue - minimumValue));
         
+        // Detect drag direction
+        if (newValue !== lastValueRef.current) {
+          const direction = newValue > lastValueRef.current ? 'up' : 'down';
+          dragDirectionRef.current = direction;
+          setDragDirection(direction); // Update state to trigger animation
+          lastValueRef.current = newValue;
+        }
+        
         // Update thumb position for next movement calculation
         initialDataRef.current.thumbPosition = newThumbPosition;
         initialDataRef.current.touchY = currentTouchY;
@@ -183,10 +261,18 @@ const VerticalSlider = ({
         onValueChange(newValue);
       },
       onPanResponderRelease: () => {
+        // Stop dragging animation
+        isDraggingRef.current = false;
+        setIsDragging(false);
+        
         // Reset when finger is lifted
         initialDataRef.current = null;
       },
       onPanResponderTerminate: () => {
+        // Stop dragging animation
+        isDraggingRef.current = false;
+        setIsDragging(false);
+        
         // Reset if gesture is cancelled
         initialDataRef.current = null;
       },
@@ -204,6 +290,7 @@ const VerticalSlider = ({
         <View 
           ref={trackContainerRef}
           style={[styles.verticalSliderTrackContainer, { height: sliderHeight }]}>
+          {/* Background track */}
           <View 
             style={[
               styles.verticalSliderTrack, 
@@ -214,6 +301,7 @@ const VerticalSlider = ({
               }
             ]} 
           />
+          {/* Filled track with gradient overlay */}
           <View 
             style={[
               styles.verticalSliderTrackFilled, 
@@ -222,10 +310,48 @@ const VerticalSlider = ({
                 width: trackWidth,
                 height: thumbPosition + thumbSize / 2,
                 bottom: 0,
+                overflow: 'hidden',
               }
-            ]} 
-          />
-          <View
+            ]}>
+            {/* Multiple animated gradient pulses flowing in drag direction */}
+            {isDragging && dragDirection && [
+              { anim: gradientAnim1, delay: 0 },
+              { anim: gradientAnim2, delay: 0.33 },
+              { anim: gradientAnim3, delay: 0.66 },
+            ].map(({ anim, delay }, index) => {
+              const isUp = dragDirection === 'up';
+              const startY = isUp ? thumbPosition + thumbSize / 2 + 20 : -20;
+              const endY = isUp ? -20 : thumbPosition + thumbSize / 2 + 20;
+              
+              return (
+                <Animated.View
+                  key={index}
+                  style={[
+                    styles.gradientFlow,
+                    {
+                      backgroundColor: isDark 
+                        ? 'rgba(255, 255, 255, 0.6)' 
+                        : 'rgba(255, 255, 255, 0.7)',
+                      opacity: anim.interpolate({
+                        inputRange: [0, 0.3, 0.7, 1],
+                        outputRange: [0, 0.8, 0.8, 0],
+                      }),
+                      transform: [
+                        {
+                          translateY: anim.interpolate({
+                            inputRange: [0, 1],
+                            outputRange: [startY, endY],
+                          }),
+                        },
+                      ],
+                    },
+                  ]}
+                />
+              );
+            })}
+          </View>
+          {/* Thumb with subtle glow */}
+          <Animated.View
             {...thumbPanResponder.panHandlers}
             style={[
               styles.verticalSliderThumb,
@@ -236,6 +362,16 @@ const VerticalSlider = ({
                 height: thumbSize,
                 borderRadius: thumbSize / 2,
                 shadowColor: theme.colors.primary,
+                transform: [
+                  {
+                    scale: isDragging 
+                      ? gradientAnim1.interpolate({
+                          inputRange: [0, 0.5, 1],
+                          outputRange: [1, 1.06, 1],
+                        })
+                      : 1,
+                  },
+                ],
               }
             ]}
           />
@@ -405,6 +541,7 @@ const MainScreen = () => {
                 maximumValue={90}
                 theme={paperTheme}
                 label="S1"
+                isDark={isDark}
               />
               <ServoVisual 
                 angle1={servo1Value} 
@@ -418,6 +555,7 @@ const MainScreen = () => {
                 maximumValue={180}
                 theme={paperTheme}
                 label="S2"
+                isDark={isDark}
               />
             </View>
           </Card.Content>
@@ -522,6 +660,7 @@ const styles = StyleSheet.create({
   verticalSliderTrack: {
     position: 'absolute',
     borderRadius: 4,
+    opacity: 0.2,
   },
   verticalSliderTrackFilled: {
     position: 'absolute',
@@ -533,6 +672,13 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.3,
     shadowRadius: 4,
     elevation: 5,
+  },
+  gradientFlow: {
+    position: 'absolute',
+    width: '100%',
+    height: 50,
+    borderRadius: 4,
+    top: 0,
   },
   servoVisualContainer: {
     flex: 1,
