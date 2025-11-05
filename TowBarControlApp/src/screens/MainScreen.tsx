@@ -2,11 +2,25 @@
  * Main Screen - Tow Bar Control
  */
 
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useCallback } from 'react';
 import { View, StyleSheet, ScrollView, Animated, TouchableOpacity, PanResponder, Image } from 'react-native';
 import { Text, Card, Button, Surface, useTheme } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme as useAppTheme } from '../context/ThemeContext';
+import ReactNativeHapticFeedback from 'react-native-haptic-feedback';
+
+// Safe haptic feedback helper - handles devices without haptic support
+const triggerHaptic = () => {
+  try {
+    ReactNativeHapticFeedback.trigger('impactLight', {
+      enableVibrateFallback: false,
+      ignoreAndroidSystemSettings: false,
+    });
+  } catch (error) {
+    // Silently fail if haptic feedback is not supported
+    // This ensures no crashes on devices without haptic support
+  }
+};
 
 // Import custom icons
 const darkModeIcon = require('../assets/images/dark-mode-icon.png');
@@ -44,13 +58,18 @@ const AnimatedButton = ({
     }).start();
   };
 
+  const handlePress = () => {
+    triggerHaptic();
+    onPress();
+  };
+
   return (
     <Animated.View style={{ transform: [{ scale: scaleAnim }] }}>
       <TouchableOpacity
         activeOpacity={0.9}
         onPressIn={handlePressIn}
         onPressOut={handlePressOut}
-        onPress={onPress}>
+        onPress={handlePress}>
         {children}
       </TouchableOpacity>
     </Animated.View>
@@ -78,11 +97,27 @@ const VerticalSlider = ({
   const trackWidth = 8;
   const trackContainerRef = useRef<View>(null);
   const initialDataRef = useRef<{ touchY: number; containerY: number; thumbPosition: number } | null>(null);
+  const lastHapticValueRef = useRef<number>(value);
+  const lastHapticTimeRef = useRef<number>(0);
   
   const percentage = ((value - minimumValue) / (maximumValue - minimumValue)) * 100;
   // Thumb position: bottom (min value) = 0, top (max value) = sliderHeight - thumbSize
   // Higher value = higher position on screen
   const thumbPosition = (percentage / 100) * (sliderHeight - thumbSize);
+  
+  // Debounced haptic feedback - ensures uniform spacing (every 5 degrees or 150ms)
+  const triggerDebouncedHaptic = useCallback((newValue: number) => {
+    const now = Date.now();
+    const valueDiff = Math.abs(newValue - lastHapticValueRef.current);
+    const timeDiff = now - lastHapticTimeRef.current;
+    
+    // Trigger haptic every 5 degrees or every 150ms, whichever comes first
+    if (valueDiff >= 5 || timeDiff >= 150) {
+      triggerHaptic();
+      lastHapticValueRef.current = newValue;
+      lastHapticTimeRef.current = now;
+    }
+  }, []);
 
   // Pan responder for the thumb only - handles dragging
   const thumbPanResponder = useRef(
@@ -135,9 +170,12 @@ const VerticalSlider = ({
         // Convert position to value
         // Position 0 = min value, position (sliderHeight - thumbSize) = max value
         const positionPercentage = newThumbPosition / (sliderHeight - thumbSize);
-        const newValue = minimumValue + positionPercentage * (maximumValue - minimumValue);
+        const newValue = Math.round(minimumValue + positionPercentage * (maximumValue - minimumValue));
         
-        onValueChange(Math.round(newValue));
+        // Trigger debounced haptic feedback
+        triggerDebouncedHaptic(newValue);
+        
+        onValueChange(newValue);
       },
       onPanResponderRelease: () => {
         // Reset when finger is lifted
@@ -310,7 +348,10 @@ const MainScreen = () => {
               </Text>
             </View>
             <TouchableOpacity
-              onPress={toggleTheme}
+              onPress={() => {
+                triggerHaptic();
+                toggleTheme();
+              }}
               style={styles.themeButton}
               activeOpacity={0.7}>
               <Image
