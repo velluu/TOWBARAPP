@@ -2,12 +2,15 @@
  * Main Screen - Tow Bar Control
  */
 
-import React, { useState, useRef, useCallback } from 'react';
+import React, { useState, useRef, useCallback, useEffect } from 'react';
 import { View, StyleSheet, ScrollView, Animated, TouchableOpacity, PanResponder, Image } from 'react-native';
 import { Text, Card, Button, Surface, useTheme } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTheme as useAppTheme } from '../context/ThemeContext';
 import ReactNativeHapticFeedback from 'react-native-haptic-feedback';
+import { BluetoothService, ConnectionStatus } from '../services/BluetoothService';
+import { DeviceListModal } from '../components/DeviceListModal';
+import { BluetoothDevice } from 'react-native-bluetooth-classic';
 
 // Safe haptic feedback helper - handles devices without haptic support
 const triggerHaptic = () => {
@@ -122,13 +125,13 @@ const VerticalSlider = ({
       animationRefs.current.forEach(anim => anim?.stop());
       animationRefs.current = [];
       
-      const duration = 800;
+      const duration = 1200; // Slower pulse animation
       
       // Create 3 pulses with staggered timing
       const pulses = [
         { anim: gradientAnim1, delay: 0 },
-        { anim: gradientAnim2, delay: 266 },
-        { anim: gradientAnim3, delay: 533 },
+        { anim: gradientAnim2, delay: 400 }, // Proportional delay
+        { anim: gradientAnim3, delay: 800 }, // Proportional delay
       ];
       
       pulses.forEach(({ anim, delay }) => {
@@ -474,6 +477,153 @@ const MainScreen = () => {
   const { isDark, toggleTheme } = useAppTheme();
   const [servo1Value, setServo1Value] = useState(45);
   const [servo2Value, setServo2Value] = useState(135);
+  
+  // Bluetooth state
+  const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('disconnected');
+  const [connectedDevice, setConnectedDevice] = useState<BluetoothDevice | null>(null);
+  const [deviceModalVisible, setDeviceModalVisible] = useState(false);
+  const [connectionError, setConnectionError] = useState<string | null>(null);
+  
+  // Debug logs for Bluetooth testing
+  const [debugLogs, setDebugLogs] = useState<Array<{ time: string; message: string; type: 'info' | 'success' | 'error' }>>([]);
+  const [showDebugPanel, setShowDebugPanel] = useState(false);
+  
+  // Track if component has mounted to avoid logging initial values
+  const isInitialMount = useRef(true);
+  const prevServo1Value = useRef(45);
+  const prevServo2Value = useRef(135);
+
+  // Helper to add debug logs
+  const addDebugLog = useCallback((message: string, type: 'info' | 'success' | 'error' = 'info') => {
+    console.log(`[Debug] addDebugLog called: ${message}`);
+    const time = new Date().toLocaleTimeString();
+    setDebugLogs(prev => {
+      console.log(`[Debug] Current logs count: ${prev.length}, Adding: ${message}`);
+      const newLogs = [{ time, message, type }, ...prev];
+      // Keep only last 20 logs
+      return newLogs.slice(0, 20);
+    });
+  }, []);
+
+  // Setup Bluetooth listeners
+  useEffect(() => {
+    const statusUnsubscribe = BluetoothService.onStatusChange((status, device) => {
+      setConnectionStatus(status);
+      setConnectedDevice(device);
+      if (status === 'connected') {
+        setConnectionError(null);
+        addDebugLog(`Connected to: ${device?.name || 'Device'}`, 'success');
+      } else if (status === 'disconnected') {
+        addDebugLog('Disconnected', 'info');
+      } else if (status === 'connecting') {
+        addDebugLog('Connecting...', 'info');
+      }
+    });
+
+    const errorUnsubscribe = BluetoothService.onError((error) => {
+      setConnectionError(error);
+      addDebugLog(`Error: ${error}`, 'error');
+    });
+
+    // Get initial status
+    setConnectionStatus(BluetoothService.getStatus());
+    setConnectedDevice(BluetoothService.getConnectedDevice());
+
+    return () => {
+      statusUnsubscribe();
+      errorUnsubscribe();
+    };
+  }, [addDebugLog]);
+
+  // Send servo values when they change (if connected)
+  useEffect(() => {
+    // Skip logging on initial mount
+    if (isInitialMount.current) {
+      isInitialMount.current = false;
+      prevServo1Value.current = servo1Value;
+      prevServo2Value.current = servo2Value;
+      console.log('[Debug] Initial mount - skipping logs');
+      return;
+    }
+    
+    // Only log if value actually changed
+    if (prevServo1Value.current !== servo1Value) {
+      console.log(`[Debug] Servo1 changed: ${prevServo1Value.current} -> ${servo1Value}`);
+      prevServo1Value.current = servo1Value;
+      
+      if (connectionStatus === 'connected') {
+        BluetoothService.sendServoValue(servo1Value).then(success => {
+          if (success) {
+            addDebugLog(`Sent Servo 1: ${servo1Value}°`, 'success');
+          } else {
+            addDebugLog(`Failed to send Servo 1: ${servo1Value}°`, 'error');
+          }
+        });
+      } else {
+        // Log value changes even when not connected (for testing)
+        console.log(`[Debug] Adding log for Servo1: ${servo1Value}°`);
+        addDebugLog(`Servo 1 value: ${servo1Value}° (not connected)`, 'info');
+      }
+    }
+  }, [servo1Value, connectionStatus, addDebugLog]);
+
+  useEffect(() => {
+    // Skip logging on initial mount (already handled in servo1 effect)
+    if (isInitialMount.current) {
+      return;
+    }
+    
+    // Only log if value actually changed
+    if (prevServo2Value.current !== servo2Value) {
+      console.log(`[Debug] Servo2 changed: ${prevServo2Value.current} -> ${servo2Value}`);
+      prevServo2Value.current = servo2Value;
+      
+      if (connectionStatus === 'connected') {
+        BluetoothService.sendServoValue(servo2Value).then(success => {
+          if (success) {
+            addDebugLog(`Sent Servo 2: ${servo2Value}°`, 'success');
+          } else {
+            addDebugLog(`Failed to send Servo 2: ${servo2Value}°`, 'error');
+          }
+        });
+      } else {
+        // Log value changes even when not connected (for testing)
+        console.log(`[Debug] Adding log for Servo2: ${servo2Value}°`);
+        addDebugLog(`Servo 2 value: ${servo2Value}° (not connected)`, 'info');
+      }
+    }
+  }, [servo2Value, connectionStatus, addDebugLog]);
+
+  // Handle device selection
+  const handleDeviceSelected = async (device: BluetoothDevice) => {
+    triggerHaptic();
+    setDeviceModalVisible(false);
+    setConnectionError(null); // Clear previous errors
+    const connected = await BluetoothService.connect(device.address);
+    // Error is already set via BluetoothService.onError callback
+    if (!connected && !connectionError) {
+      setConnectionError('Failed to connect to device');
+    }
+  };
+
+  // Handle connect button press
+  const handleConnectPress = async () => {
+    triggerHaptic();
+    if (connectionStatus === 'connected') {
+      // Disconnect
+      await BluetoothService.disconnect();
+    } else {
+      // Show device list
+      setDeviceModalVisible(true);
+    }
+  };
+
+  // Cleanup on unmount
+  useEffect(() => {
+    return () => {
+      BluetoothService.cleanup();
+    };
+  }, []);
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: paperTheme.colors.background }]}>
@@ -511,20 +661,113 @@ const MainScreen = () => {
             </Text>
             <Text 
               variant="bodyMedium" 
-              style={[styles.statusText, { color: paperTheme.colors.error }]}>
-              Not Connected
+              style={[
+                styles.statusText, 
+                { 
+                  color: connectionStatus === 'connected' 
+                    ? paperTheme.colors.primary 
+                    : connectionStatus === 'connecting'
+                    ? paperTheme.colors.secondary || paperTheme.colors.primary
+                    : paperTheme.colors.error 
+                }
+              ]}>
+              {connectionStatus === 'connected' 
+                ? `Connected: ${connectedDevice?.name || 'Device'}`
+                : connectionStatus === 'connecting'
+                ? 'Connecting...'
+                : connectionError || 'Not Connected'}
             </Text>
-            <AnimatedButton onPress={() => {
-              // TODO: Implement Bluetooth connection
-              console.log('Connect pressed');
-            }}>
+            <AnimatedButton onPress={handleConnectPress}>
               <Button
-                mode="contained"
+                mode={connectionStatus === 'connected' ? 'outlined' : 'contained'}
                 style={styles.connectButton}
-                contentStyle={styles.buttonContent}>
-                Connect to Device
+                contentStyle={styles.buttonContent}
+                disabled={connectionStatus === 'connecting'}>
+                {connectionStatus === 'connected' 
+                  ? 'Disconnect' 
+                  : connectionStatus === 'connecting'
+                  ? 'Connecting...'
+                  : 'Connect to Device'}
               </Button>
             </AnimatedButton>
+          </Card.Content>
+        </Card>
+
+        <DeviceListModal
+          visible={deviceModalVisible}
+          onClose={() => setDeviceModalVisible(false)}
+          onDeviceSelected={handleDeviceSelected}
+        />
+
+        {/* Debug Panel for Bluetooth Testing */}
+        <Card style={styles.card}>
+          <Card.Content>
+            <TouchableOpacity 
+              onPress={() => {
+                triggerHaptic();
+                setShowDebugPanel(!showDebugPanel);
+              }}
+              style={styles.debugHeader}>
+              <Text variant="titleMedium" style={styles.cardTitle}>
+                Bluetooth Debug Log
+              </Text>
+              <Text style={[styles.debugToggle, { color: paperTheme.colors.primary }]}>
+                {showDebugPanel ? '▼' : '▶'}
+              </Text>
+            </TouchableOpacity>
+            {showDebugPanel && (
+              <Button
+                mode="outlined"
+                onPress={() => {
+                  triggerHaptic();
+                  addDebugLog('Test log - button pressed', 'info');
+                }}
+                style={{ marginBottom: 8, marginTop: 8 }}>
+                Test Debug Log
+              </Button>
+            )}
+            {showDebugPanel && (
+              <View style={[styles.debugPanel, { backgroundColor: paperTheme.colors.surfaceVariant }]}>
+                {debugLogs.length === 0 ? (
+                  <Text style={[styles.debugEmpty, { color: paperTheme.colors.onSurfaceVariant }]}>
+                    No logs yet. Connect to a device and move sliders to see transmission logs.
+                  </Text>
+                ) : (
+                  <ScrollView style={styles.debugLogs} nestedScrollEnabled>
+                    {debugLogs.map((log, index) => (
+                      <View key={index} style={styles.debugLogItem}>
+                        <Text style={[styles.debugTime, { color: paperTheme.colors.onSurfaceVariant }]}>
+                          {log.time}
+                        </Text>
+                        <Text style={[
+                          styles.debugMessage,
+                          { 
+                            color: log.type === 'success' 
+                              ? paperTheme.colors.primary 
+                              : log.type === 'error'
+                              ? paperTheme.colors.error
+                              : paperTheme.colors.onSurface
+                          }
+                        ]}>
+                          {log.message}
+                        </Text>
+                      </View>
+                    ))}
+                  </ScrollView>
+                )}
+                {debugLogs.length > 0 && (
+                  <Button
+                    mode="text"
+                    onPress={() => {
+                      triggerHaptic();
+                      setDebugLogs([]);
+                    }}
+                    style={styles.clearLogsButton}>
+                    Clear Logs
+                  </Button>
+                )}
+              </View>
+            )}
           </Card.Content>
         </Card>
 
@@ -536,7 +779,10 @@ const MainScreen = () => {
             <View style={styles.servoControlsLayout}>
               <VerticalSlider
                 value={servo1Value}
-                onValueChange={setServo1Value}
+                onValueChange={(value) => {
+                  console.log(`[Slider] Servo1 onValueChange called with: ${value}`);
+                  setServo1Value(value);
+                }}
                 minimumValue={0}
                 maximumValue={90}
                 theme={paperTheme}
@@ -550,7 +796,10 @@ const MainScreen = () => {
               />
               <VerticalSlider
                 value={servo2Value}
-                onValueChange={setServo2Value}
+                onValueChange={(value) => {
+                  console.log(`[Slider] Servo2 onValueChange called with: ${value}`);
+                  setServo2Value(value);
+                }}
                 minimumValue={91}
                 maximumValue={180}
                 theme={paperTheme}
@@ -736,6 +985,50 @@ const styles = StyleSheet.create({
   },
   buttonContent: {
     paddingVertical: 8,
+  },
+  debugHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  debugToggle: {
+    fontSize: 16,
+    fontWeight: 'bold',
+  },
+  debugPanel: {
+    marginTop: 12,
+    borderRadius: 8,
+    padding: 12,
+    maxHeight: 300,
+  },
+  debugEmpty: {
+    textAlign: 'center',
+    padding: 20,
+    fontSize: 14,
+  },
+  debugLogs: {
+    maxHeight: 250,
+  },
+  debugLogItem: {
+    flexDirection: 'row',
+    marginBottom: 8,
+    paddingBottom: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(0, 0, 0, 0.1)',
+  },
+  debugTime: {
+    fontSize: 11,
+    fontFamily: 'monospace',
+    marginRight: 8,
+    minWidth: 70,
+  },
+  debugMessage: {
+    fontSize: 13,
+    flex: 1,
+  },
+  clearLogsButton: {
+    marginTop: 8,
   },
 });
 
